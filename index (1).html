@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Audio Studio</title>
+<meta name="claude:search" content="A mobile audio editor. Import an MP3 or other audio file, change pitch and speed independently, and edit the waveform with trim, cut, copy, paste, fades, reverse and normalize. Dark, touch-friendly layout similar to BandLab or a simple DAW. Songs are saved in a library on the device so you can pick which one to open.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#f4f4f7;--card:#fff;--tx:#17171c;--mut:#6b6b78;--ac:#f0432e;--wave:#2b6cf0;--sel:rgba(240,67,46,.25);--bd:#dcdce4}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f0f13;--card:#1a1a21;--tx:#f1f1f5;--mut:#9a9aa8;--wave:#5b9bff;--bd:#2c2c36}}
+:root[data-theme="dark"]{--bg:#0f0f13;--card:#1a1a21;--tx:#f1f1f5;--mut:#9a9aa8;--wave:#5b9bff;--bd:#2c2c36}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px system-ui,-apple-system,Roboto,sans-serif;padding:12px;max-width:640px;margin:0 auto}
+h1{font-size:20px;margin:4px 0 10px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:12px}
+canvas{width:100%;height:150px;display:block;border-radius:10px;background:var(--bg);touch-action:none}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,.btn{background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;font:inherit;cursor:pointer}
+button.p,.btn.p{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.4}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+label{display:block;margin:10px 0 2px;color:var(--mut);font-size:13px}
+label b{color:var(--tx)}
+input[type=range]{width:100%;accent-color:var(--ac)}
+.t{font-variant-numeric:tabular-nums;color:var(--mut);font-size:13px}
+.h{font-size:12px;color:var(--mut);margin:6px 0 0}
+.song{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--bd)}
+.sn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.song.on .sn{color:var(--ac);font-weight:600}
+.song button{padding:6px 10px}
+</style>
+</head>
+<body>
+<h1>🎚️ Audio Studio</h1>
+
+<div class="card">
+  <div class="row">
+    <label class="btn p" style="display:inline-block;margin:0">+ Import songs
+      <input id="file" type="file" accept="audio/*,.mp3" multiple hidden>
+    </label>
+    <button id="save" disabled>Save edits</button>
+    <button id="savenew" disabled>Save as copy</button>
+  </div>
+  <div id="name" class="t" style="margin:8px 0">No song loaded</div>
+  <div id="lib"></div>
+</div>
+
+<div class="card">
+  <canvas id="cv"></canvas>
+  <div class="row" style="justify-content:space-between;margin-top:6px">
+    <span class="t" id="pos">0:00.0 / 0:00.0</span>
+    <span class="t" id="selinfo">No selection</span>
+  </div>
+  <p class="h">Tap to set the playhead. Drag to select a region.</p>
+  <div class="row" style="margin-top:8px">
+    <button class="p" id="play" disabled>▶ Play</button>
+    <button id="stop" disabled>■ Stop</button>
+    <label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--tx)"><input type="checkbox" id="loop"> Loop</label>
+  </div>
+</div>
+
+<div class="card">
+  <label>Speed: <b id="spv">1.00×</b></label>
+  <input type="range" id="sp" min="0.25" max="2" step="0.05" value="1">
+  <label>Pitch: <b id="piv">0 semitones</b></label>
+  <input type="range" id="pi" min="-12" max="12" step="1" value="0">
+  <label>Volume: <b id="vov">100%</b></label>
+  <input type="range" id="vo" min="0" max="150" step="1" value="100">
+  <div class="row" style="margin-top:8px"><button id="reset">Reset</button></div>
+</div>
+
+<div class="card">
+  <div class="t" style="margin-bottom:8px">Edit (applies to selection, or the whole track if none)</div>
+  <div class="grid">
+    <button data-op="trim">Trim to sel.</button>
+    <button data-op="cut">Cut</button>
+    <button data-op="copy">Copy</button>
+    <button data-op="paste">Paste</button>
+    <button data-op="del">Delete</button>
+    <button data-op="silence">Silence</button>
+    <button data-op="fadein">Fade in</button>
+    <button data-op="fadeout">Fade out</button>
+    <button data-op="reverse">Reverse</button>
+    <button data-op="norm">Normalize</button>
+    <button data-op="up">Louder +3dB</button>
+    <button data-op="down">Quieter −3dB</button>
+  </div>
+  <div class="row" style="margin-top:8px"><button id="undo" disabled>↶ Undo</button><button id="redo" disabled>↷ Redo</button></div>
+  <p class="h">Paste inserts at the playhead. Pitch and speed apply to playback; edits change the audio itself.</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let buf=null,player=null,sel=null,head=0,playing=false,t0=0,off0=0,clip=null,undo=[],redo=[];
+const cv=$('cv'),ctx=cv.getContext('2d');
+const fmt=s=>{s=Math.max(0,s);return Math.floor(s/60)+':'+(s%60).toFixed(1).padStart(4,'0')};
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const raw=()=>Tone.getContext().rawContext;
+
+function mk(n,sr,chs){const b=raw().createBuffer(chs.length,Math.max(1,n),sr);chs.forEach((c,i)=>b.copyToChannel(c,i));return b}
+function chans(b){return Array.from({length:b.numberOfChannels},(_,i)=>b.getChannelData(i))}
+function range(){const sr=buf.sampleRate;if(sel)return[Math.floor(sel[0]*sr),Math.floor(sel[1]*sr)];return[0,buf.length]}
+
+function load(b,keep){
+  stop();buf=b;
+  if(player)player.dispose();
+  player=new Tone.GrainPlayer(new Tone.ToneAudioBuffer(b)).toDestination();
+  player.grainSize=.2;player.overlap=.1;applyParams();
+  ['play','stop'].forEach(i=>$(i).disabled=false);
+  if(!keep){sel=null;head=0}
+  head=Math.min(head,b.duration);draw();
+}
+function applyParams(){
+  if(!player)return;
+  const r=+$('sp').value,s=+$('pi').value,v=+$('vo').value/100;
+  player.playbackRate=r;player.detune=s*100;player.volume.value=v<=0?-100:20*Math.log10(v);
+  $('spv').textContent=r.toFixed(2)+'×';$('piv').textContent=(s>0?'+':'')+s+' semitones';$('vov').textContent=Math.round(v*100)+'%';
+}
+function curPos(){
+  if(!playing)return head;
+  const r=player.playbackRate,el=(Tone.now()-t0)*r;
+  if($('loop').checked){const[a,b]=loopR();return a+((off0-a)+el)%(b-a)}
+  return off0+el;
+}
+function loopR(){return sel?sel:[0,buf.duration]}
+function play(){
+  Tone.start().then(()=>{
+    if(!buf)return;
+    stop();
+    let start=sel&&!($('loop').checked)?(head>=sel[0]&&head<sel[1]?head:sel[0]):head;
+    const lp=$('loop').checked;
+    if(lp){const[a,b]=loopR();player.loop=true;player.loopStart=a;player.loopEnd=b;if(start<a||start>=b)start=a}
+    else{player.loop=false;if(start>=buf.duration-.05)start=0}
+    off0=start;t0=Tone.now();playing=true;
+    player.start(Tone.now(),start);
+    requestAnimationFrame(tick);
+  });
+}
+function stop(){
+  if(player&&playing){head=Math.min(curPos(),buf.duration);try{player.stop()}catch(e){}}
+  playing=false;$('play').textContent='▶ Play';draw();
+}
+function tick(){
+  if(!playing)return;
+  const p=curPos(),end=(sel&&!$('loop').checked)?sel[1]:buf.duration;
+  if(!$('loop').checked&&p>=end){head=sel?sel[0]:0;try{player.stop()}catch(e){}playing=false;$('play').textContent='▶ Play';draw();return}
+  head=p;$('play').textContent='⏸ Pause';draw();requestAnimationFrame(tick);
+}
+$('play').onclick=()=>{if(playing){stop()}else play()};
+$('stop').onclick=()=>{stop();head=sel?sel[0]:0;draw()};
+$('loop').onchange=()=>{if(playing)play()};
+['sp','pi','vo'].forEach(i=>$(i).oninput=()=>{
+  if(playing){const p=curPos();off0=p;t0=Tone.now()}
+  applyParams();
+});
+$('reset').onclick=()=>{$('sp').value=1;$('pi').value=0;$('vo').value=100;applyParams()};
+
+function draw(){
+  const dpr=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==w*dpr){cv.width=w*dpr;cv.height=h*dpr}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  if(!buf){ctx.fillStyle=css('--mut');ctx.textAlign='center';ctx.fillText('Import a song to begin',w/2,h/2);$('pos').textContent='0:00.0 / 0:00.0';return}
+  const d=buf.getChannelData(0),step=d.length/w;
+  ctx.fillStyle=css('--wave');
+  for(let x=0;x<w;x++){
+    let mn=1,mx=-1;const a=Math.floor(x*step),b=Math.min(d.length,Math.floor((x+1)*step));
+    const inc=Math.max(1,Math.floor((b-a)/40));
+    for(let i=a;i<b;i+=inc){const v=d[i];if(v<mn)mn=v;if(v>mx)mx=v}
+    ctx.fillRect(x,h/2-mx*h/2*.95,1,Math.max(1,(mx-mn)*h/2*.95));
+  }
+  if(sel){ctx.fillStyle=css('--sel');const x1=sel[0]/buf.duration*w,x2=sel[1]/buf.duration*w;ctx.fillRect(x1,0,x2-x1,h)}
+  ctx.fillStyle=css('--ac');ctx.fillRect(head/buf.duration*w-1,0,2,h);
+  $('pos').textContent=fmt(head)+' / '+fmt(buf.duration);
+  $('selinfo').textContent=sel?'Sel '+fmt(sel[0])+' – '+fmt(sel[1]):'No selection';
+}
+let dragX=null,moved=false;
+const tx=e=>{const r=cv.getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))*(buf?buf.duration:0)};
+cv.onpointerdown=e=>{if(!buf)return;cv.setPointerCapture(e.pointerId);dragX=e.clientX;moved=false;cv._a=tx(e)};
+cv.onpointermove=e=>{if(dragX===null)return;if(Math.abs(e.clientX-dragX)>6)moved=true;if(moved){const b=tx(e);sel=[Math.min(cv._a,b),Math.max(cv._a,b)];draw()}};
+cv.onpointerup=e=>{if(dragX===null)return;dragX=null;
+  if(!moved){sel=null;head=tx(e);if(playing)play()}
+  else if(sel[1]-sel[0]<.02)sel=null;
+  else {head=sel[0];if(playing)play()}
+  draw()};
+addEventListener('resize',draw);
+
+/* ---------- Library (saved on this device) ---------- */
+let db=null,curId=null,curName='';
+const rq=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function store(m){
+  if(!db)db=await new Promise((ok,no)=>{const r=indexedDB.open('audiostudio',1);r.onupgradeneeded=()=>r.result.createObjectStore('songs',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+  return db.transaction('songs',m).objectStore('songs');
+}
+const msg=t=>{$('name').textContent=t};
+const newId=()=>Date.now()+'-'+Math.random().toString(36).slice(2,7);
+function toWav(b){
+  const ch=b.numberOfChannels,n=b.length,sr=b.sampleRate,len=n*ch*2,ab=new ArrayBuffer(44+len),v=new DataView(ab);
+  const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+len,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,ch,true);v.setUint32(24,sr,true);v.setUint32(28,sr*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,len,true);
+  const d=chans(b);let o=44;
+  for(let i=0;i<n;i++)for(let c=0;c<ch;c++){const s=Math.max(-1,Math.min(1,d[c][i]));v.setInt16(o,s<0?s*32768:s*32767,true);o+=2}
+  return new Blob([ab],{type:'audio/wav'});
+}
+async function refresh(){
+  const box=$('lib');box.textContent='';
+  let all=[];
+  try{all=await rq((await store('readonly')).getAll())}catch(e){msg('Saving is not available in this browser');return}
+  all.sort((a,b)=>b.added-a.added);
+  if(!all.length){const p=document.createElement('p');p.className='h';p.textContent='Your library is empty. Import a song and it will be saved here.';box.append(p);return}
+  all.forEach(s=>{
+    const row=document.createElement('div');row.className='song'+(s.id===curId?' on':'');
+    const n=document.createElement('div');n.className='sn';n.textContent=s.name;n.onclick=()=>openSong(s.id);
+    const sz=document.createElement('span');sz.className='t';sz.textContent=(s.size/1048576).toFixed(1)+' MB';
+    const d=document.createElement('button');d.textContent='🗑';
+    d.onclick=async()=>{
+      if(!d.dataset.s){d.dataset.s=1;d.textContent='Sure?';setTimeout(()=>{d.dataset.s='';d.textContent='🗑'},2500);return}
+      try{await rq((await store('readwrite')).delete(s.id))}catch(e){}
+      if(curId===s.id)curId=null;refresh();
+    };
+    row.append(n,sz,d);box.append(row);
+  });
+}
+async function openSong(id){
+  msg('Loading…');
+  try{
+    await Tone.start();
+    const s=await rq((await store('readonly')).get(id));
+    const b=await raw().decodeAudioData(await s.blob.arrayBuffer());
+    undo=[];redo=[];hist();curId=id;curName=s.name;load(b);msg(s.name);
+    $('save').disabled=$('savenew').disabled=false;refresh();
+  }catch(e){msg('Could not open that song')}
+}
+async function saveCur(asNew){
+  if(!buf)return;msg('Saving…');
+  try{
+    const base=curName.replace(/\.[^.]+$/,''),blob=toWav(buf);
+    const id=(asNew||!curId)?newId():curId,name=asNew?base+' (edit).wav':base+'.wav';
+    await rq((await store('readwrite')).put({id,name,blob,size:blob.size,added:Date.now()}));
+    curId=id;curName=name;msg('Saved: '+name);refresh();
+  }catch(e){msg('Could not save (storage may be full)')}
+}
+$('save').onclick=()=>saveCur(false);
+$('savenew').onclick=()=>saveCur(true);
+$('file').onchange=async e=>{
+  const fs=[...e.target.files];if(!fs.length)return;
+  let first=null;msg('Saving to library…');
+  try{
+    for(const f of fs){const id=newId();await rq((await store('readwrite')).put({id,name:f.name,blob:f,size:f.size,added:Date.now()}));first=first||id}
+  }catch(err){msg('Not enough storage space to save that song');return}
+  e.target.value='';await refresh();if(first)openSong(first);
+};
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+refresh();
+
+function push(){undo.push({b:buf,s:sel,h:head});if(undo.length>25)undo.shift();redo=[];hist()}
+function hist(){$('undo').disabled=!undo.length;$('redo').disabled=!redo.length}
+$('undo').onclick=()=>{if(!undo.length)return;redo.push({b:buf,s:sel,h:head});const o=undo.pop();sel=o.s;head=o.h;load(o.b,true);hist()};
+$('redo').onclick=()=>{if(!redo.length)return;undo.push({b:buf,s:sel,h:head});const o=redo.pop();sel=o.s;head=o.h;load(o.b,true);hist()};
+
+function apply(fn){ // fn(channelsArrays, a, b) mutates copies in range
+  const[a,b]=range(),c=chans(buf).map(x=>Float32Array.from(x));fn(c,a,b);return mk(c[0].length,buf.sampleRate,c);
+}
+function seg(c,a,b){return c.map(x=>x.slice(a,b))}
+function splice(c,a,b,ins){return c.map((x,i)=>{const mid=ins?ins[i%ins.length]:new Float32Array(0);const o=new Float32Array(x.length-(b-a)+mid.length);o.set(x.subarray(0,a));o.set(mid,a);o.set(x.subarray(b),a+mid.length);return o})}
+const ops={
+  trim(){if(!sel)return null;const[a,b]=range();return mk(b-a,buf.sampleRate,seg(chans(buf),a,b))},
+  del(){if(!sel)return null;const[a,b]=range();const c=splice(chans(buf),a,b);return mk(c[0].length,buf.sampleRate,c)},
+  cut(){if(!sel)return null;const[a,b]=range();clip=seg(chans(buf),a,b);return ops.del()},
+  copy(){const[a,b]=range();clip=seg(chans(buf),a,b);$('selinfo').textContent='Copied '+fmt((b-a)/buf.sampleRate)+'s';return 'noop'},
+  paste(){if(!clip)return null;const p=Math.floor(head*buf.sampleRate);const c=splice(chans(buf),p,p,clip);return mk(c[0].length,buf.sampleRate,c)},
+  silence(){return apply((c,a,b)=>c.forEach(x=>x.fill(0,a,b)))},
+  fadein(){return apply((c,a,b)=>c.forEach(x=>{for(let i=a;i<b;i++)x[i]*=(i-a)/(b-a)}))},
+  fadeout(){return apply((c,a,b)=>c.forEach(x=>{for(let i=a;i<b;i++)x[i]*=1-(i-a)/(b-a)}))},
+  reverse(){return apply((c,a,b)=>c.forEach(x=>{const r=x.slice(a,b).reverse();x.set(r,a)}))},
+  norm(){return apply((c,a,b)=>{let m=0;c.forEach(x=>{for(let i=a;i<b;i++)m=Math.max(m,Math.abs(x[i]))});if(m>0)c.forEach(x=>{for(let i=a;i<b;i++)x[i]=Math.max(-1,Math.min(1,x[i]/m*.98))})})},
+  up(){return gain(1.4125)},down(){return gain(.7079)}
+};
+function gain(g){return apply((c,a,b)=>c.forEach(x=>{for(let i=a;i<b;i++)x[i]=Math.max(-1,Math.min(1,x[i]*g))}))}
+document.querySelectorAll('[data-op]').forEach(btn=>btn.onclick=()=>{
+  if(!buf)return;
+  const wasSel=sel,op=btn.dataset.op;
+  const r=ops[op]();
+  if(r==='noop'||!r)return;
+  push();
+  if(op==='trim'||op==='cut'||op==='del'){sel=null;head=op==='trim'?0:Math.min(wasSel[0],r.duration)}
+  load(r,true);
+});
+draw();
+</script>
+</body>
+</html>

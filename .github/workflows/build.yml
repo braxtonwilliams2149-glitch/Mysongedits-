@@ -1,0 +1,142 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Create Android project around index.html
+        run: |
+          A=android/app/src/main
+          mkdir -p $A/assets $A/java/com/example/audiostudio
+          cp "$(ls index*.html | head -n 1)" $A/assets/index.html
+          curl -fL https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js -o $A/assets/Tone.js
+          sed -i 's#https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js#Tone.js#' $A/assets/index.html
+          grep -q 'src="Tone.js"' $A/assets/index.html
+          cat > android/settings.gradle.kts <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "AudioStudio"
+          include(":app")
+          EOF
+          cat > android/build.gradle.kts <<'EOF'
+          plugins {
+            id("com.android.application") version "8.5.2" apply false
+            id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n' > android/gradle.properties
+          cat > android/app/build.gradle.kts <<'EOF'
+          plugins {
+            id("com.android.application")
+            id("org.jetbrains.kotlin.android")
+          }
+          android {
+            namespace = "com.example.audiostudio"
+            compileSdk = 34
+            defaultConfig {
+              applicationId = "com.example.audiostudio"
+              minSdk = 24
+              targetSdk = 34
+              versionCode = 1
+              versionName = "1.0"
+            }
+            compileOptions {
+              sourceCompatibility = JavaVersion.VERSION_17
+              targetCompatibility = JavaVersion.VERSION_17
+            }
+            kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies { implementation("androidx.webkit:webkit:1.11.0") }
+          EOF
+          cat > $A/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Audio Studio" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > $A/java/com/example/audiostudio/MainActivity.kt <<'EOF'
+          package com.example.audiostudio
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.webkit.ValueCallback
+          import android.webkit.WebChromeClient
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import androidx.webkit.WebViewAssetLoader
+
+          class MainActivity : Activity() {
+            private lateinit var web: WebView
+            private var cb: ValueCallback<Array<Uri>>? = null
+
+            override fun onCreate(s: Bundle?) {
+              super.onCreate(s)
+              web = WebView(this)
+              setContentView(web)
+              val loader = WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+                .build()
+              web.settings.javaScriptEnabled = true
+              web.settings.domStorageEnabled = true
+              web.settings.mediaPlaybackRequiresUserGesture = false
+              web.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) =
+                  loader.shouldInterceptRequest(r.url)
+              }
+              web.webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                  w: WebView, c: ValueCallback<Array<Uri>>, p: FileChooserParams
+                ): Boolean {
+                  cb?.onReceiveValue(null)
+                  cb = c
+                  val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                  }
+                  startActivityForResult(i, 1)
+                  return true
+                }
+              }
+              web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+            }
+
+            override fun onActivityResult(rc: Int, res: Int, d: Intent?) {
+              if (rc == 1) {
+                var r: Array<Uri>? = null
+                if (res == RESULT_OK && d != null) {
+                  val c = d.clipData
+                  r = if (c != null) Array(c.itemCount) { c.getItemAt(it).uri }
+                      else d.data?.let { arrayOf(it) }
+                }
+                cb?.onReceiveValue(r)
+                cb = null
+              }
+            }
+          }
+          EOF
+      - name: Build
+        run: gradle -p android assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AudioStudio-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
